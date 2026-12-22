@@ -1,0 +1,4 @@
+# TraceLink pinned dependencies (single source of truth).
+# Phase 3 server deps (fastapi, uvicorn, httpx) are already pinned in the demo-app
+# requirements to keep one lockfile.
+-r lab/app/requirements.txt

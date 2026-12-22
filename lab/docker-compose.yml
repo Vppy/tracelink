@@ -1,0 +1,142 @@
+# TraceLink Phase 1 lab stack.
+# Data plane: apps expose /metrics:9091 (Prometheus pull), ship traces + logs via
+# OTLP gRPC to the otel-collector, which routes traces->Tempo and logs->Loki.
+
+name: tracelink
+
+x-app-env: &app-env
+  TZ: UTC
+  SERVICE_NAME: unknown
+  TL_OTLP_ENDPOINT: otel-collector:4317
+  TL_METRICS_PORT: "9091"
+  TL_FAULT_FILE: /app/state/active_faults.json   # Phase 2 injector writes here
+  TL_API_URL: http://api:8010
+  TL_DB_URL: http://db-service:8020
+  TL_DB_BASE_MS: "20"
+
+x-app-base: &app-base
+  build:
+    context: ./app
+  image: tracelink/demo-app:1.0.0
+  restart: unless-stopped
+  mem_limit: 256m
+  volumes:
+    - ./state:/app/state
+
+services:
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.115.1
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./config/collector/otelcol.yaml:/etc/otelcol/config.yaml:ro
+    ports:
+      - "4317:4317"
+      - "4318:4318"
+      - "13133:13133"
+    restart: unless-stopped
+    mem_limit: 384m
+
+  tempo:
+    image: grafana/tempo:2.6.1
+    command: ["-config.file=/etc/tempo/tempo.yaml"]
+    volumes:
+      - ./config/tempo/tempo.yaml:/etc/tempo/tempo.yaml:ro
+      - tempo-data:/var/tempo
+    ports:
+      - "3200:3200"
+    restart: unless-stopped
+    mem_limit: 512m
+
+  loki:
+    image: grafana/loki:3.3.2
+    command: ["-config.file=/etc/loki/loki.yaml"]
+    volumes:
+      - ./config/loki/loki.yaml:/etc/loki/loki.yaml:ro
+      - loki-data:/loki
+    ports:
+      - "3100:3100"
+    restart: unless-stopped
+    mem_limit: 512m
+
+  prometheus:
+    image: prom/prometheus:v3.0.1
+    volumes:
+      - ./config/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "19090:9090"
+    restart: unless-stopped
+    mem_limit: 512m
+
+  grafana:
+    image: grafana/grafana:11.4.0
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_USERS_DEFAULT_THEME: dark
+    volumes:
+      - ./config/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./config/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "13000:3000"
+    restart: unless-stopped
+    mem_limit: 256m
+
+  frontend:
+    <<: *app-base
+    command: ["python", "-u", "frontend.py"]
+    environment:
+      <<: *app-env
+      SERVICE_NAME: frontend
+      TL_PORT: "8000"
+    ports:
+      - "18080:8000"
+    depends_on:
+      - api
+      - otel-collector
+
+  api:
+    <<: *app-base
+    command: ["python", "-u", "api.py"]
+    environment:
+      <<: *app-env
+      SERVICE_NAME: api
+      TL_PORT: "8010"
+    ports:
+      - "18081:8010"
+    depends_on:
+      - db-service
+      - otel-collector
+
+  db-service:
+    <<: *app-base
+    command: ["python", "-u", "db_service.py"]
+    environment:
+      <<: *app-env
+      SERVICE_NAME: db-service
+      TL_PORT: "8020"
+    ports:
+      - "18082:8020"
+    depends_on:
+      - otel-collector
+
+  loadgen:
+    <<: *app-base
+    command: ["python", "-u", "loadgen.py"]
+    environment:
+      <<: *app-env
+      SERVICE_NAME: loadgen
+      LOADGEN_RPS: "1.0"
+      LOADGEN_TARGET: http://frontend:8000
+    mem_limit: 128m
+    depends_on:
+      - frontend
+
+volumes:
+  tempo-data:
+  loki-data:
+  prometheus-data:
+  grafana-data:

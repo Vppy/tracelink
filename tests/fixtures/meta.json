@@ -1,0 +1,16 @@
+{
+  "captured_at": "2026-10-23T13:15:52Z",
+  "analysis_start_s": 1792760752,
+  "analysis_end_s": 1792761352,
+  "fault": {
+    "id": "api-errors-1792761202268",
+    "service": "api",
+    "type": "errors",
+    "start": "2026-10-23T13:13:22.268Z",
+    "end": "2026-10-23T13:14:12.268Z",
+    "params": {
+      "fail_rate": 1.0
+    }
+  },
+  "note": "recorded during an errors fault on api (fail_rate=1.0)"
+}

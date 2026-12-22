@@ -1,0 +1,7 @@
+# fault state (Phase 2 injector writes active_faults.json; engine reads faults.jsonl)
+state/*.json
+lab/state/*.json
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/

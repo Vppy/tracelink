@@ -1,0 +1,13 @@
+{
+  "analysis": {
+    "step_s": 15,
+    "window_points": 12,
+    "min_points": 8,
+    "z_threshold": 3.0,
+    "cooldown_s": 60,
+    "min_delta": {"cpu_percent": 20.0, "p95_latency_s": 0.1, "error_rate": 0.05}
+  },
+  "incident": {"before_s": 300, "after_s": 120},
+  "pull": {"max_traces_per_service": 10, "search_limit": 30, "max_logs_per_service": 300, "max_timeline_events": 2000},
+  "weights": {"earliest_anomaly": 0.4, "deepest_failing_span": 0.3, "error_log_density": 0.3}
+}

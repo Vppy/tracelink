@@ -1,0 +1,15 @@
+{"id":"api-latency-1792750508402","service":"api","type":"latency","start":"2026-10-23T10:15:08.402Z","end":"2026-10-23T10:15:48.402Z","params":{"extra_ms":400.0}}
+{"id":"api-errors-1792750523733","service":"api","type":"errors","start":"2026-10-23T10:15:23.733Z","end":"2026-10-23T10:16:03.733Z","params":{"fail_rate":1.0}}
+{"id":"api-latency-1792750549153","service":"api","type":"latency","start":"2026-10-23T10:15:49.153Z","end":"2026-10-23T10:16:29.153Z","params":{"extra_ms":400.0}}
+{"id":"api-errors-1792750549335","service":"api","type":"errors","start":"2026-10-23T10:15:49.335Z","end":"2026-10-23T10:16:29.335Z","params":{"fail_rate":1.0}}
+{"id":"api-cpu-1792750549498","service":"api","type":"cpu","start":"2026-10-23T10:15:49.498Z","end":"2026-10-23T10:16:29.498Z","params":{"cpu_ms":400.0}}
+{"id":"api-errors-1792756544147","service":"api","type":"errors","start":"2026-10-23T11:55:44.147Z","end":"2026-10-23T11:56:34.147Z","params":{"fail_rate":1.0}}
+{"id":"api-errors-1792756668476","service":"api","type":"errors","start":"2026-10-23T11:57:48.476Z","end":"2026-10-23T11:58:38.476Z","params":{"fail_rate":1.0}}
+{"id":"api-errors-1792756804388","service":"api","type":"errors","start":"2026-10-23T12:00:04.388Z","end":"2026-10-23T12:00:54.388Z","params":{"fail_rate":1.0}}
+{"id":"api-errors-1792756973576","service":"api","type":"errors","start":"2026-10-23T12:02:53.576Z","end":"2026-10-23T12:03:43.576Z","params":{"fail_rate":1.0}}
+{"id":"api-errors-1792757141614","service":"api","type":"errors","start":"2026-10-23T12:05:41.614Z","end":"2026-10-23T12:06:31.614Z","params":{"fail_rate":1.0}}
+{"id":"api-errors-1792757801980","service":"api","type":"errors","start":"2026-10-23T12:16:41.980Z","end":"2026-10-23T12:17:31.980Z","params":{"fail_rate":1.0}}
+{"id":"api-errors-1792758469065","service":"api","type":"errors","start":"2026-10-23T12:27:49.065Z","end":"2026-10-23T12:28:39.065Z","params":{"fail_rate":1.0}}
+{"id":"api-errors-1792760163113","service":"api","type":"errors","start":"2026-10-23T12:56:03.113Z","end":"2026-10-23T12:56:53.113Z","params":{"fail_rate":1.0}}
+{"id":"api-errors-1792761202268","service":"api","type":"errors","start":"2026-10-23T13:13:22.268Z","end":"2026-10-23T13:14:12.268Z","params":{"fail_rate":1.0}}
+{"id":"api-errors-1792761657386","service":"api","type":"errors","start":"2026-10-23T13:20:57.386Z","end":"2026-10-23T13:22:27.386Z","params":{"fail_rate":1.0}}
