@@ -1,0 +1,3 @@
+# Phase 4 UI dependencies (Python 3.11).
+-r ../requirements.txt
+streamlit==1.41.1

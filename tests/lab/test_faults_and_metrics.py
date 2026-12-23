@@ -154,3 +154,33 @@ class _DbResponse:
     @property
     def is_success(self):
         return True
+
+
+def test_frontend_error_fault_flow(json_capture, monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+
+    import common
+    import frontend
+
+    monkeypatch.setattr(common, "SERVICE_NAME", "frontend")
+
+    start, end = _window_around_now()
+    path = tmp_path / "active.json"
+    path.write_text(
+        json.dumps([{"service": "frontend", "type": "errors", "start": start, "end": end}])
+    )
+    monkeypatch.setenv("TL_FAULT_FILE", str(path))
+
+    async def should_not_be_called(client, tier, q):
+        raise AssertionError("errors fault must short-circuit before calling api")
+
+    monkeypatch.setattr(frontend, "call_api", should_not_be_called)
+
+    with TestClient(frontend.app) as client:
+        resp = client.get("/checkout", params={"tier": "standard"})
+
+    assert resp.status_code == 500
+    assert resp.json()["error"] == "injected_error_fault"
+    records = [r for r in _records(json_capture) if r["msg"] == "checkout.failed"]
+    assert records and records[-1]["level"] == "ERROR"
+    assert records[-1]["error"] == "injected_error_fault"

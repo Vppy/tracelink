@@ -107,6 +107,31 @@ def _rolling_anomalies(
     return out
 
 
+def _zero_filled(
+    values: list[tuple[float, float]], start_s: int, end_s: int, step: int
+) -> list[tuple[float, float]]:
+    """Put a series on the query's step grid, filling missing steps with 0.0.
+
+    Prometheus omits evaluation steps where a summed rate has no underlying
+    series at all. For the 5xx rate that means: before a service's first-ever
+    error, the series only starts at the first failing scrape, so the quiet
+    baseline is invisible and the rolling detector would have no history.
+    A missing 5xx-rate step is semantically zero errors/s, so fill the grid
+    (real samples always win; any off-grid samples are kept).
+    """
+    by_ts = {float(ts): value for ts, value in values}
+    grid: list[tuple[float, float]] = []
+    ts = float(start_s)
+    end = float(end_s)
+    step_f = float(step)
+    while ts <= end + 1e-9:
+        grid.append((ts, by_ts.pop(ts, 0.0)))
+        ts += step_f
+    grid.extend(sorted(by_ts.items()))
+    grid.sort(key=lambda item: item[0])
+    return grid
+
+
 def analyze(prom, start_s: int, end_s: int, cfg: dict) -> list[dict]:
     """Detect anomalies for all services in the analysis window."""
     step = cfg["analysis"]["step_s"]
@@ -117,6 +142,8 @@ def analyze(prom, start_s: int, end_s: int, cfg: dict) -> list[dict]:
             if not service:
                 continue
             values = [(ts, v) for ts, v in series["values"] if start_s <= ts <= end_s]
+            if metric == "error_rate":
+                values = _zero_filled(values, start_s, end_s, step)
             out.extend(
                 _rolling_anomalies(
                     values,
@@ -203,17 +230,27 @@ def _score_root_causes(
     error_logs: list[dict],
     cfg: dict,
     window: tuple[float, float],
+    service_depths: dict[str, int] | None = None,
 ) -> tuple[list[dict], float]:
     """Explainable root-cause scoring.
 
     Components (weights from engine.json):
-    - earliest_anomaly: 1.0 for the service with the window's earliest
-      anomaly; later services scaled linearly by lag within the window.
+    - earliest_anomaly: 1.0 for services whose first anomaly is within one
+      metric sample (``analysis.step_s``) of the window's earliest anomaly;
+      later services scaled linearly by the remaining lag. Sub-step ordering
+      is not observable (the metric grid is coarser than the reaction times),
+      so near-simultaneous anomalies must not be ranked by grid phase.
     - deepest_failing_span: service span depth / deepest failing-span depth.
     - error_log_density: share of ERROR log lines in the window.
-    Confidence = top score / sum of all candidate scores.
+
+    Ties are broken by trace-tree depth (a deeper anomalous service is the
+    more likely origin: in a linear request chain the caller's latency/error
+    is a downstream symptom of the callee), then alphabetically. Confidence =
+    top score / sum of all candidate scores.
     """
     weights = cfg["weights"]
+    depths = service_depths or {}
+    step_s = float(cfg.get("analysis", {}).get("step_s", 15))
     window_len = max(1e-9, window[1] - window[0])
     services = {a["service"] for a in anomalies} | {sp["service"] for sp, _ in failing_spans} | {
         e["service"] for e in error_logs
@@ -228,8 +265,13 @@ def _score_root_causes(
     for service in sorted(services):
         svc_anoms = sorted(a["ts"] for a in anomalies if a["service"] == service)
         c_e = 0.0
+        lag = 0.0
         if earliest_ts is not None and svc_anoms:
-            c_e = max(0.0, 1.0 - (svc_anoms[0] - earliest_ts) / window_len)
+            lag = max(0.0, svc_anoms[0] - earliest_ts)
+            if lag <= step_s:
+                c_e = 1.0  # same metric sample: ordering is not observable
+            else:
+                c_e = max(0.0, 1.0 - (lag - step_s) / window_len)
         svc_spans = [(s, d) for s, d in failing_spans if s["service"] == service]
         c_d = max((d for _, d in svc_spans), default=0) / deepest if deepest > 0 else 0.0
         svc_err_logs = sum(1 for e in error_logs if e["service"] == service)
@@ -238,8 +280,12 @@ def _score_root_causes(
         evidence = []
         if earliest_ts is not None and svc_anoms:
             first_anom = next(a for a in anomalies if a["service"] == service and a["ts"] == svc_anoms[0])
-            lag = svc_anoms[0] - earliest_ts
-            when = "earliest anomaly in window" if lag < 1e-6 else f"anomaly at +{lag:.0f}s after earliest"
+            if lag < 1e-6:
+                when = "earliest anomaly in window"
+            elif lag <= step_s:
+                when = f"anomaly within one {step_s:.0f}s sample of earliest (+{lag:.0f}s)"
+            else:
+                when = f"anomaly at +{lag:.0f}s after earliest"
             evidence.append(
                 f"{when}: {first_anom['metric']}={_format_value(first_anom['metric'], first_anom['value'])} "
                 f"(z>={cfg['analysis']['z_threshold']})"
@@ -253,6 +299,8 @@ def _score_root_causes(
             )
         if error_total > 0:
             evidence.append(f"ERROR log density: {svc_err_logs}/{error_total} lines in window")
+        if depths.get(service):
+            evidence.append(f"span depth in trace tree: {depths[service]}")
         raw_scores[service] = score
         candidates.append(
             {
@@ -266,7 +314,9 @@ def _score_root_causes(
                 "evidence": evidence,
             }
         )
-    candidates.sort(key=lambda c: (-c["score"], c["service"]))
+    candidates.sort(
+        key=lambda c: (-c["score"], -depths.get(c["service"], 0), c["service"])
+    )
     total = sum(raw_scores.values())
     top_raw = raw_scores.get(candidates[0]["service"], 0.0) if candidates else 0.0
     confidence = round(top_raw / total, 4) if total > 0 else 0.0
@@ -433,15 +483,28 @@ def correlate(
     _link_labels(timeline, trace_ids_all)
 
     failing_spans = []
+    service_depths: dict[str, int] = {}
     for trace in traces:
         depths = _span_depths(trace["spans"])
         for span in trace["spans"]:
+            if span.get("service") and span.get("kind") in ("server", "internal"):
+                service_depths[span["service"]] = max(
+                    service_depths.get(span["service"], 0),
+                    depths.get(span["span_id"], 0),
+                )
             if span["error"] and span.get("kind") != "client":
                 failing_spans.append((span, depths.get(span["span_id"], 0)))
     error_logs = [e for e in logs if e["level"] == "ERROR"]
 
     in_window_anomalies = [a for a in anomalies_all if _in_window(a, *window)]
-    candidates, confidence = _score_root_causes(in_window_anomalies, failing_spans, error_logs, config, window)
+    candidates, confidence = _score_root_causes(
+        in_window_anomalies,
+        failing_spans,
+        error_logs,
+        config,
+        window,
+        service_depths=service_depths,
+    )
 
     return {
         "incident": {

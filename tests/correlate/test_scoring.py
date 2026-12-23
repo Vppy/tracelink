@@ -90,3 +90,50 @@ def test_confidence_bounded_and_candidates_ranked():
     assert candidates[0]["score"] >= candidates[1]["score"]
     assert 0.0 <= confidence <= 1.0
     assert all(isinstance(c["evidence"], list) and c["evidence"] for c in candidates)
+
+
+def test_sub_step_lag_is_simultaneous_and_deeper_service_wins():
+    # The 15s metric grid cannot order anomalies closer than one step: the
+    # frontend's p95 anomaly can land one sample before the api's anomaly that
+    # actually caused it. Inside one step they tie, and the deeper (callee)
+    # service wins.
+    depths = {"frontend": 0, "api": 1}
+    anomalies = [
+        _anom("frontend", 100.0, "p95_latency_s"),
+        _anom("api", 115.0, "p95_latency_s"),  # exactly one 15s step later
+    ]
+    candidates, confidence = engine._score_root_causes(
+        anomalies, [], [], CFG, (0.0, 600.0), service_depths=depths
+    )
+    assert [c["service"] for c in candidates] == ["api", "frontend"]
+    assert candidates[0]["components"]["earliest_anomaly"] == pytest.approx(1.0)
+    assert candidates[1]["components"]["earliest_anomaly"] == pytest.approx(1.0)
+    assert confidence == pytest.approx(0.5)
+    api_evidence = " ".join(candidates[0]["evidence"])
+    assert "within one 15s sample" in api_evidence
+    assert "span depth in trace tree: 1" in api_evidence
+
+    # Beyond the step tolerance the earlier anomaly is still penalized...
+    anomalies = [
+        _anom("frontend", 100.0, "p95_latency_s"),
+        _anom("api", 116.0, "p95_latency_s"),  # 1s beyond one step
+    ]
+    candidates, _ = engine._score_root_causes(
+        anomalies, [], [], CFG, (0.0, 600.0), service_depths=depths
+    )
+    assert candidates[0]["service"] == "frontend"
+    assert candidates[1]["components"]["earliest_anomaly"] < 1.0
+
+
+def test_deepest_anomalous_service_breaks_multiway_tie():
+    anomalies = [
+        _anom("frontend", 100.0, "p95_latency_s"),
+        _anom("api", 115.0, "p95_latency_s"),
+        _anom("db-service", 115.0, "cpu_percent"),
+    ]
+    depths = {"frontend": 0, "api": 1, "db-service": 2}
+    candidates, confidence = engine._score_root_causes(
+        anomalies, [], [], CFG, (0.0, 600.0), service_depths=depths
+    )
+    assert [c["service"] for c in candidates] == ["db-service", "api", "frontend"]
+    assert confidence == pytest.approx(1 / 3, abs=1e-3)

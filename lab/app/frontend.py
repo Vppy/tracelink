@@ -20,6 +20,7 @@ from fastapi.responses import JSONResponse
 from opentelemetry import trace
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
+from opentelemetry.trace import Status, StatusCode
 
 import common
 
@@ -64,6 +65,10 @@ async def call_api(client: httpx.AsyncClient, tier: str, q: str) -> httpx.Respon
     return await client.post("/api/charge", params={"tier": tier, "q": q})
 
 
+class FaultInjected(Exception):
+    """Marker exception for the deterministic injected error fault."""
+
+
 @app.get("/healthz")
 async def healthz():
     return {"ok": True, "service": common.SERVICE_NAME}
@@ -84,6 +89,8 @@ async def checkout(tier: str = "standard", q: str = "laptop"):
             await asyncio.sleep(min(effects["latency_ms"], 5000.0) / 1000.0)
         if effects["cpu_ms"]:
             await asyncio.to_thread(common.cpu_burn, min(effects["cpu_ms"], 2000.0))
+        if common.should_fail(effects["fail_rate"]):
+            raise FaultInjected(f"active faults: {effects['fault_ids']}")
 
         upstream = await call_api(get_http(), tier, q)
         body = upstream.json()
@@ -115,6 +122,25 @@ async def checkout(tier: str = "standard", q: str = "laptop"):
                 "total": body.get("total", 0),
                 "trace_id": trace_id,
             },
+            headers={"X-Trace-Id": trace_id},
+        )
+    except FaultInjected as exc:
+        status = 500
+        span = trace.get_current_span()
+        span.record_exception(exc)
+        span.set_status(Status(StatusCode.ERROR, "injected_error_fault"))
+        log.error(
+            "checkout.failed",
+            extra={
+                "route": route,
+                "status": status,
+                "duration_ms": round((time.monotonic() - start) * 1000.0, 2),
+                "error": "injected_error_fault",
+            },
+        )
+        return JSONResponse(
+            status_code=status,
+            content={"error": "injected_error_fault", "trace_id": trace_id},
             headers={"X-Trace-Id": trace_id},
         )
     except httpx.RequestError as exc:

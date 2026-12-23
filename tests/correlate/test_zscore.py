@@ -80,6 +80,46 @@ def test_analyze_uses_service_and_metric_labels_and_min_delta():
     assert anomalies[0]["value"] == 1.0
 
 
+def test_sparse_error_rate_series_is_zero_filled_before_detection():
+    """A service's first-ever 5xx: Prometheus omits the earlier zero steps,
+    so the series only starts at the fault. The quiet baseline must still be
+    reconstructed as zeros for the rolling detector."""
+    cfg = engine.load_config()
+    cfg["analysis"]["min_delta"] = {"error_rate": 0.05}
+
+    class SparseProm:
+        def query_range(self, expr, start_s, end_s, step_s=15):
+            if expr == engine.METRIC_EXPRS["error_rate"]:
+                return [
+                    {
+                        "metric": {"service": "frontend"},
+                        # no samples at 1000..1285: the 5xx counter did not exist yet
+                        "values": [(1300.0, 0.4), (1315.0, 0.6), (1330.0, 0.7)],
+                    }
+                ]
+            return []
+
+    anomalies = engine.analyze(SparseProm(), 1000, 1330, cfg)
+    assert [(a["service"], a["metric"], a["ts"]) for a in anomalies] == [
+        ("frontend", "error_rate", 1300.0)
+    ]
+    assert anomalies[0]["z"] == 999.0
+    assert anomalies[0]["value"] == 0.4
+
+
+def test_zero_filled_keeps_real_samples_and_off_grid_points():
+    values = [(1010.0, 0.5), (1030.0, 0.0), (1075.0, 0.9)]  # 1030 explicit zero, 1075 off-grid
+    filled = engine._zero_filled(values, 1000, 1045, 15)
+    assert filled == [
+        (1000.0, 0.0),
+        (1010.0, 0.5),
+        (1015.0, 0.0),
+        (1030.0, 0.0),
+        (1045.0, 0.0),
+        (1075.0, 0.9),
+    ]
+
+
 def test_analyze_respects_time_range():
     cfg = engine.load_config()
     cfg["analysis"]["min_delta"] = {"error_rate": 0.05}
